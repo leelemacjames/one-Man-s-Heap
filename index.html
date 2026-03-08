@@ -489,29 +489,42 @@ footer a { color: var(--accent-cool); text-decoration: none; }
 
 <!-- §4 RATIONALS -->
 <section id="rationals" class="reveal">
-  <h2><span class="num">04</span>Rationals, Irrationals, and Covering</h2>
+  <h2><span class="num">04</span>Rationals, Irrationals, and the ε-Covering</h2>
   <p>The rational numbers — fractions like 1/2, 3/7, 22/7 — are <em>dense</em> in the number line. Between any two reals there is a rational. They seem to be everywhere.</p>
   <p>Yet they are <span class="highlight">countable</span>. You can list them: q₁, q₂, q₃, … This means you can cover each one with a tiny interval and still use very little total length.</p>
 
+  <h3>The ε-challenge</h3>
+  <p>Here is the game. You name any positive number ε, no matter how small. I claim I can cover <em>every</em> rational in [0,1] using intervals whose total length is at most ε. My strategy: give the n-th rational an interval of width ε/2ⁿ. The geometric series guarantees the total stays below ε.</p>
+  <p>This is the engine behind the ε-δ style of reasoning in analysis. The adversary picks the tolerance. You show you can always meet it. No matter how aggressively small they choose ε, you win.</p>
+
   <div class="interactive">
     <span class="tag">interactive</span>
-    <canvas id="coverCanvas" width="700" height="200"></canvas>
+    <canvas id="coverCanvas" width="700" height="280"></canvas>
     <div class="controls">
-      <label>Cover width factor ε:</label>
-      <input type="range" id="epsSlider" min="1" max="100" value="50">
-      <span class="readout" id="epsReadout">ε = 0.50</span>
-      <button class="action cool" id="coverBtn">Show covering</button>
+      <label>Your challenge — ε:</label>
+      <input type="range" id="epsSlider" min="1" max="100" value="80" step="1">
+      <span class="readout" id="epsReadout">ε = 0.80</span>
+    </div>
+    <div class="controls">
+      <button class="action cool" id="coverBtn">▶ Animate covering</button>
+      <button class="action" id="coverResetBtn">Reset</button>
+      <span class="readout" id="coverStatus">Ready</span>
     </div>
     <p style="margin-top:0.8rem; font-size:0.85rem; color:var(--text-muted);">
-      We cover the n-th rational with an interval of width ε/2ⁿ. The total covered length sums to ε. Even though rationals are <em>everywhere</em>, they occupy arbitrarily little space.
+      Watch the intervals land one by one. Each successive interval is half the width of the last. The green bar at the bottom tracks total covered length — it converges to ε. Drag ε down to 0.01 and try again: the rationals still get covered, but the covering becomes invisible.
     </p>
   </div>
 
+  <div class="aside-box">
+    <div class="label">ε before δ — a pedagogical note</div>
+    <p>In analysis courses, students meet ε-δ definitions and freeze. But the logic is just this covering game: your opponent picks ε (the tolerance), and you must respond with a strategy that works. The covering of the rationals is one of the cleanest demonstrations. No δ yet — just ε and a geometric series. The full ε-δ definition of limits adds δ as your "response move," but the adversarial structure is the same.</p>
+  </div>
+
   <div class="math-block">
-    Cover qₙ with interval of width ε · (1/2ⁿ)<br><br>
-    Total length = ε · (1/2 + 1/4 + 1/8 + …) = ε<br><br>
-    As ε → 0, the covering shrinks to nothing.<br>
-    The rationals have <strong>Lebesgue measure zero</strong>.
+    Cover qₙ with interval of width ε / 2ⁿ<br><br>
+    Total length = ε · (1/2 + 1/4 + 1/8 + …) = ε · 1 = ε<br><br>
+    For <em>any</em> ε &gt; 0, the covering works.<br>
+    So the rationals have <strong>Lebesgue measure zero</strong>.
   </div>
 
   <p>So if you pick a real number uniformly at random from [0,1], the probability that it is rational is exactly <span class="highlight">zero</span>. Not small. Zero. Almost every number is irrational.</p>
@@ -793,83 +806,161 @@ const coverCtx = coverC.getContext('2d');
 const epsSlider = document.getElementById('epsSlider');
 const epsReadout = document.getElementById('epsReadout');
 const coverBtn = document.getElementById('coverBtn');
+const coverResetBtn = document.getElementById('coverResetBtn');
+const coverStatus = document.getElementById('coverStatus');
 
-// Stern-Brocot enumeration of rationals in [0,1]
+// Enumerate rationals in [0,1] via Stern-Brocot / Farey-style
 const rationals = [];
-function enumRationals(maxTerms) {
-  const queue = [[0,1,1,1]];
-  rationals.push(0, 1);
-  while (rationals.length < maxTerms && queue.length > 0) {
-    const [a,b,c,d] = queue.shift();
-    const m = a+c, n = b+d;
-    if (n > 60) continue;
-    rationals.push(m/n);
-    queue.push([a,b,m,n]);
-    queue.push([m,n,c,d]);
+(function enumRationals() {
+  // Use Cantor-style diagonal enumeration of p/q with gcd(p,q)=1
+  const seen = new Set();
+  function gcd(a,b) { return b === 0 ? a : gcd(b, a%b); }
+  for (let q = 1; q <= 40; q++) {
+    for (let p = 0; p <= q; p++) {
+      if (gcd(p,q) === 1) {
+        const key = p + '/' + q;
+        if (!seen.has(key)) {
+          seen.add(key);
+          rationals.push({ p, q, val: p/q });
+        }
+      }
+    }
   }
-  rationals.sort((a,b) => a - b);
-}
-enumRationals(80);
+})();
 
 let coverAnimId = null;
+let coveredCount = 0;
+let coverIntervals = []; // stored as {left, right} in [0,1] coords
 
-function drawCovering() {
+function resetCover() {
+  if (coverAnimId) { cancelAnimationFrame(coverAnimId); coverAnimId = null; }
+  coveredCount = 0;
+  coverIntervals = [];
+  coverStatus.textContent = 'Ready';
+  drawCoverFrame();
+}
+
+function drawCoverFrame() {
   const eps = +epsSlider.value / 100;
   epsReadout.textContent = `ε = ${eps.toFixed(2)}`;
-  coverCtx.clearRect(0, 0, 700, 200);
+  coverCtx.clearRect(0, 0, 700, 280);
 
-  const padX = 40, y0 = 100, w = 620;
+  const padX = 40, w = 620, lineY = 80;
 
-  // number line
+  // Number line
   coverCtx.strokeStyle = '#5c596a';
   coverCtx.lineWidth = 1;
   coverCtx.beginPath();
-  coverCtx.moveTo(padX, y0);
-  coverCtx.lineTo(padX + w, y0);
+  coverCtx.moveTo(padX, lineY);
+  coverCtx.lineTo(padX + w, lineY);
   coverCtx.stroke();
 
-  // ticks
+  // Ticks
   for (let t = 0; t <= 10; t++) {
     const x = padX + (t/10) * w;
     coverCtx.beginPath();
-    coverCtx.moveTo(x, y0 - 5);
-    coverCtx.lineTo(x, y0 + 5);
+    coverCtx.moveTo(x, lineY - 6);
+    coverCtx.lineTo(x, lineY + 6);
     coverCtx.stroke();
     coverCtx.fillStyle = '#9a97a0';
     coverCtx.font = '10px "Fira Code"';
     coverCtx.textAlign = 'center';
-    coverCtx.fillText((t/10).toFixed(1), x, y0 + 18);
+    coverCtx.fillText((t/10).toFixed(1), x, lineY + 20);
   }
 
-  // covering intervals
+  // Draw covering intervals (in order they were added)
   let totalLen = 0;
-  for (let i = 0; i < rationals.length; i++) {
-    const q = rationals[i];
-    const halfW = (eps / Math.pow(2, i+1)) / 2;
-    totalLen += 2 * halfW;
-    const cx = padX + q * w;
-    const left = Math.max(padX, cx - halfW * w);
-    const right = Math.min(padX + w, cx + halfW * w);
+  for (let i = 0; i < coveredCount && i < rationals.length; i++) {
+    const halfWidth = (eps / Math.pow(2, i + 1)) / 2; // half of ε/2^(i+1)
+    const center = rationals[i].val;
+    const left = Math.max(0, center - halfWidth);
+    const right = Math.min(1, center + halfWidth);
+    totalLen += right - left;
 
-    coverCtx.fillStyle = `rgba(78,201,160,${Math.min(0.5, 0.05 + 0.4/Math.sqrt(i+1))})`;
-    coverCtx.fillRect(left, y0 - 20, right - left, 40);
+    // Draw interval on the line
+    const px_left = padX + left * w;
+    const px_right = padX + right * w;
+    const px_width = Math.max(px_right - px_left, 1); // at least 1px visible
 
-    // dot for rational
+    // Fade older intervals slightly
+    const alpha = Math.min(0.55, 0.15 + 0.4 / Math.sqrt(i + 1));
+    coverCtx.fillStyle = `rgba(78, 201, 160, ${alpha})`;
+    coverCtx.fillRect(px_left, lineY - 18, px_width, 36);
+
+    // Dot for the rational itself
+    const px_center = padX + center * w;
     coverCtx.beginPath();
-    coverCtx.arc(cx, y0, 2, 0, Math.PI * 2);
+    coverCtx.arc(px_center, lineY, 2.5, 0, Math.PI * 2);
     coverCtx.fillStyle = '#4ec9a0';
     coverCtx.fill();
+
+    // Label the first few
+    if (i < 8) {
+      coverCtx.fillStyle = '#e8e6e0';
+      coverCtx.font = '9px "Fira Code"';
+      coverCtx.textAlign = 'center';
+      const labelY = (i % 2 === 0) ? lineY - 24 : lineY + 34;
+      coverCtx.fillText(`${rationals[i].p}/${rationals[i].q}`, px_center, labelY);
+    }
   }
 
+  // Progress bar at bottom
+  const barY = 200, barH = 20;
+  // Background bar (represents ε budget)
+  coverCtx.fillStyle = 'rgba(255,255,255,0.04)';
+  coverCtx.fillRect(padX, barY, w, barH);
+  // ε budget outline
+  const epsPx = Math.min(eps, 1) * w;
+  coverCtx.strokeStyle = 'rgba(232,164,74,0.4)';
+  coverCtx.strokeRect(padX, barY, epsPx, barH);
+  // Filled portion = total covered length
+  const coveredPx = Math.min(totalLen, 1) * w;
+  coverCtx.fillStyle = 'rgba(78, 201, 160, 0.5)';
+  coverCtx.fillRect(padX, barY, coveredPx, barH);
+
+  // Labels
   coverCtx.fillStyle = '#e8e6e0';
-  coverCtx.font = '12px "Fira Code"';
+  coverCtx.font = '11px "Fira Code"';
   coverCtx.textAlign = 'left';
-  coverCtx.fillText(`Total covered length ≤ ${Math.min(totalLen, 1).toFixed(3)}`, padX, 175);
+  coverCtx.fillText(`Covered: ${totalLen.toFixed(4)}`, padX, barY + barH + 16);
+  coverCtx.fillStyle = '#e8a44a';
+  coverCtx.textAlign = 'right';
+  coverCtx.fillText(`Budget (ε): ${eps.toFixed(2)}`, padX + w, barY + barH + 16);
+
+  // Count
+  coverCtx.fillStyle = '#9a97a0';
+  coverCtx.font = '10px "Fira Code"';
+  coverCtx.textAlign = 'left';
+  coverCtx.fillText(`Rationals covered: ${coveredCount} / ${rationals.length}`, padX, barY + barH + 32);
 }
 
-epsSlider.addEventListener('input', drawCovering);
-coverBtn.addEventListener('click', drawCovering);
-drawCovering();
+function animateCover() {
+  if (coveredCount >= rationals.length) {
+    coverStatus.textContent = `Done — all ${rationals.length} rationals covered`;
+    coverAnimId = null;
+    return;
+  }
+  coveredCount++;
+  coverStatus.textContent = `Covering q${coveredCount}…`;
+  drawCoverFrame();
+
+  // Speed up as we go (early ones are visually interesting, later ones are tiny)
+  const delay = coveredCount < 10 ? 300 : coveredCount < 30 ? 100 : 30;
+  coverAnimId = setTimeout(animateCover, delay);
+}
+
+coverBtn.addEventListener('click', () => {
+  if (coverAnimId) return; // already running
+  if (coveredCount >= rationals.length) resetCover(); // restart if done
+  animateCover();
+});
+
+coverResetBtn.addEventListener('click', resetCover);
+epsSlider.addEventListener('input', () => {
+  // If not animating, just redraw with current count
+  if (!coverAnimId) drawCoverFrame();
+});
+drawCoverFrame();
 
 // ── §5 NOISE / SMOOTHING ──
 const noiseC = document.getElementById('noiseCanvas');
@@ -1034,3 +1125,4 @@ resizeCanvases();
 </script>
 </body>
 </html>
+
